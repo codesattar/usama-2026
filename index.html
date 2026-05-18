@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>S I N G U L A R I T Y</title>
+    <style>
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            background-color: #000;
+            overflow: hidden;
+            font-family: 'Courier New', Courier, monospace;
+            cursor: crosshair;
+        }
+        canvas {
+            display: block;
+        }
+        #ui-layer {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: rgba(255, 255, 255, 0.4);
+            text-align: center;
+            pointer-events: none;
+            transition: opacity 2s;
+            z-index: 10;
+        }
+        h1 {
+            font-weight: 100;
+            letter-spacing: 15px;
+            font-size: 1.5rem;
+        }
+        p {
+            letter-spacing: 2px;
+            font-size: 0.8rem;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="ui-layer">
+        <h1>DRAG TO IGNITE</h1>
+        <p>A. SATTAR [PK] ---> U. SIKANDAR [TH]</p>
+    </div>
+
+    <canvas id="canvas"></canvas>
+
+    <script>
+        // --- AUDIO SYNTHESIS ENGINE ---
+        const AudioContext = window.AudioContext || window.webkitAudioContext;
+        let audioCtx;
+        
+        // Pentatonic scale frequencies for harmonious sounds
+        const scale = [261.63, 293.66, 329.63, 392.00, 440.00, 523.25, 587.33, 659.25, 783.99, 880.00];
+
+        function initAudio() {
+            if (!audioCtx) {
+                audioCtx = new AudioContext();
+            }
+        }
+
+        function playNote(x, y) {
+            if (!audioCtx) return;
+
+            // Map canvas position to pitch and volume
+            const noteIndex = Math.floor((x / window.innerWidth) * scale.length);
+            const freq = scale[Math.min(noteIndex, scale.length - 1)];
+            const pan = (x / window.innerWidth) * 2 - 1; // -1 to 1
+
+            const osc = audioCtx.createOscillator();
+            const gainNode = audioCtx.createGain();
+            const panner = audioCtx.createStereoPanner();
+
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+
+            // Envelope for a "pluck" sound
+            gainNode.gain.setValueAtTime(0, audioCtx.currentTime);
+            gainNode.gain.linearRampToValueAtTime(0.1, audioCtx.currentTime + 0.05);
+            gainNode.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 1.5);
+
+            panner.pan.value = pan;
+
+            osc.connect(gainNode);
+            gainNode.connect(panner);
+            panner.connect(audioCtx.destination);
+
+            osc.start();
+            osc.stop(audioCtx.currentTime + 1.5);
+        }
+
+        // --- PHYSICS & PARTICLE ENGINE ---
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d', { alpha: false }); // Optimize
+        let width, height;
+
+        let particles = [];
+        let isInteracting = false;
+        let mouseX = 0, mouseY = 0;
+        let hue = 0;
+        let interactionCount = 0;
+        
+        // The final message we want the particles to form eventually
+        const finalMessage = "HAPPY BIRTHDAY USAMA.";
+        let targetPoints = [];
+        let formMessage = false;
+
+        function resize() {
+            width = canvas.width = window.innerWidth;
+            height = canvas.height = window.innerHeight;
+            extractTextPoints();
+        }
+
+        window.addEventListener('resize', resize);
+
+        function extractTextPoints() {
+            // Create a hidden canvas to draw text and read pixels
+            const tCanvas = document.createElement('canvas');
+            const tCtx = tCanvas.getContext('2d');
+            tCanvas.width = width;
+            tCanvas.height = height;
+            
+            tCtx.fillStyle = 'white';
+            tCtx.font = `bold ${Math.min(width/10, 80)}px Arial`;
+            tCtx.textAlign = 'center';
+            tCtx.textBaseline = 'middle';
+            tCtx.fillText(finalMessage, width/2, height/2 - 50);
+            tCtx.font = `bold ${Math.min(width/25, 30)}px Arial`;
+            tCtx.fillText("FROM RYK TO THAILAND", width/2, height/2 + 50);
+
+            const imgData = tCtx.getImageData(0, 0, width, height).data;
+            targetPoints = [];
+            
+            // Sample pixels to create target points for particles
+            for (let y = 0; y < height; y += 8) {
+                for (let x = 0; x < width; x += 8) {
+                    const alpha = imgData[(y * width + x) * 4 + 3];
+                    if (alpha > 128) {
+                        targetPoints.push({ x: x, y: y });
+                    }
+                }
+            }
+        }
+
+        class Particle {
+            constructor(x, y, color) {
+                this.x = x;
+                this.y = y;
+                this.vx = (Math.random() - 0.5) * 10;
+                this.vy = (Math.random() - 0.5) * 10;
+                this.radius = Math.random() * 3 + 1;
+                this.color = color;
+                this.life = 1.0;
+                this.decay = Math.random() * 0.01 + 0.005;
+                this.target = null;
+            }
+
+            update() {
+                if (formMessage && this.target) {
+                    // Pull towards target point to form text
+                    const dx = this.target.x - this.x;
+                    const dy = this.target.y - this.y;
+                    this.vx += dx * 0.005;
+                    this.vy += dy * 0.005;
+                    this.vx *= 0.92; // Friction
+                    this.vy *= 0.92;
+                } else {
+                    // Standard fluid interaction
+                    this.vx *= 0.98;
+                    this.vy *= 0.98;
+                    this.life -= this.decay;
+                }
+
+                this.x += this.vx;
+                this.y += this.vy;
+
+                // Bounce off edges
+                if (this.x < 0 || this.x > width) this.vx *= -1;
+                if (this.y < 0 || this.y > height) this.vy *= -1;
+            }
+
+            draw() {
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fillStyle = this.color;
+                
+                // Add glow
+                ctx.shadowBlur = 15;
+                ctx.shadowColor = this.color;
+                
+                ctx.fill();
+                ctx.shadowBlur = 0; // Reset for performance
+            }
+        }
+
+        function spawnParticles(x, y) {
+            hue += 5;
+            const color = `hsl(${hue}, 100%, 60%)`;
+            for (let i = 0; i < 5; i++) {
+                particles.push(new Particle(x, y, color));
+            }
+            if (Math.random() > 0.8) playNote(x, y);
+            
+            interactionCount++;
+            
+            // Trigger the text formation after enough interaction
+            if (interactionCount > 100 && !formMessage) {
+                formMessage = true;
+                document.getElementById('ui-layer').style.opacity = '0';
+                
+                // Assign targets to existing particles
+                assignTargets();
+                
+                // Spawn extra particles to ensure text is visible
+                while(particles.length < targetPoints.length) {
+                    particles.push(new Particle(Math.random() * width, Math.random() * height, `hsl(${Math.random()*360}, 100%, 60%)`));
+                }
+                assignTargets();
+            }
+        }
+
+        function assignTargets() {
+            // Shuffle targets
+            const shuffledTargets = [...targetPoints].sort(() => 0.5 - Math.random());
+            for (let i = 0; i < particles.length; i++) {
+                if (i < shuffledTargets.length) {
+                    particles[i].target = shuffledTargets[i];
+                    particles[i].life = 2.0; // Make them live longer
+                } else {
+                    particles[i].target = null;
+                }
+            }
+        }
+
+        // --- EVENT LISTENERS ---
+        const handleInteractionStart = (e) => {
+            initAudio(); // Must be called on user interaction
+            isInteracting = true;
+            document.getElementById('ui-layer').style.opacity = '0';
+            updateInteractionPos(e);
+        };
+
+        const handleInteractionMove = (e) => {
+            if (!isInteracting) return;
+            updateInteractionPos(e);
+            spawnParticles(mouseX, mouseY);
+        };
+
+        const handleInteractionEnd = () => {
+            isInteracting = false;
+        };
+
+        const updateInteractionPos = (e) => {
+            if (e.touches) {
+                mouseX = e.touches[0].clientX;
+                mouseY = e.touches[0].clientY;
+            } else {
+                mouseX = e.clientX;
+                mouseY = e.clientY;
+            }
+        };
+
+        canvas.addEventListener('mousedown', handleInteractionStart);
+        window.addEventListener('mousemove', handleInteractionMove);
+        window.addEventListener('mouseup', handleInteractionEnd);
+        
+        canvas.addEventListener('touchstart', handleInteractionStart, {passive: false});
+        window.addEventListener('touchmove', (e) => { e.preventDefault(); handleInteractionMove(e); }, {passive: false});
+        window.addEventListener('touchend', handleInteractionEnd);
+
+        function animate() {
+            // Darken background with trail effect
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.15)';
+            ctx.fillRect(0, 0, width, height);
+
+            // Clean up dead particles if we aren't forming the message
+            if (!formMessage) {
+                particles = particles.filter(p => p.life > 0);
+            }
+
+            particles.forEach(p => {
+                p.update();
+                p.draw();
+            });
+
+            requestAnimationFrame(animate);
+        }
+
+        resize();
+        animate();
+    </script>
+</body>
+</html>
